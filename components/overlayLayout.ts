@@ -47,13 +47,36 @@ export const computePatchStyle = (
 // imageSize: kích thước gốc của ảnh (toạ độ overlay tính theo ảnh gốc).
 // displaySize: kích thước ảnh đang hiện trên màn hình.
 // Dùng chung cho chế độ từng trang (canvas) và chế độ cuộn dọc (mỗi trang một ảnh).
+type OverlayStyleOptions = { fontFamily?: string; fontScale?: number; fontWeight?: number; fitBubble?: boolean }
+const styleFontSize = (style: { fontSize?: string } | null) => (style?.fontSize ? Number.parseFloat(style.fontSize) : NaN)
+
+/**
+ * Đợt 12B: kiểu chữ cho cả trang. Các ô cùng `splitGroup` (một câu tách sang nhiều khung) lấy chung
+ * cỡ chữ nhỏ nhất trong nhóm, để hai nửa câu không lệch cỡ (ví dụ 18 px và 23 px).
+ */
+export function computeOverlayStyles(overlays: TranslationOverlay[], imageSize: Size, displaySize: Size, options?: OverlayStyleOptions) {
+  const styles = overlays.map((overlay) => computeOverlayStyle(overlay, imageSize, displaySize, options))
+  const groupMin = new Map<string, number>()
+  overlays.forEach((overlay, index) => {
+    const size = styleFontSize(styles[index])
+    if (!overlay.splitGroup || !Number.isFinite(size)) return
+    groupMin.set(overlay.splitGroup, Math.min(groupMin.get(overlay.splitGroup) ?? Infinity, size))
+  })
+  return overlays.map((overlay, index) => {
+    const target = overlay.splitGroup ? groupMin.get(overlay.splitGroup) : undefined
+    if (target === undefined || !(styleFontSize(styles[index]) > target + 0.25)) return styles[index]
+    // Không xếp được ở cỡ chung thì giữ kiểu riêng (không làm mất ô dịch).
+    return computeOverlayStyle(overlay, imageSize, displaySize, { ...options, maxFontSize: target }) ?? styles[index]
+  })
+}
+
 export const computeOverlayStyle = (
   overlay: TranslationOverlay,
   imageSize: Size,
   displaySize: Size,
   // Tùy chọn đọc (đợt 5D): phông và hệ số cỡ chữ. Bỏ trống = như cũ (chế độ từng trang dùng mặc định).
   // fitBubble (đợt 5H, chế độ cuộn dọc): có bubbleBox thì xếp chữ trong bong bóng.
-  options?: { fontFamily?: string; fontScale?: number; fontWeight?: number; fitBubble?: boolean },
+  options?: { fontFamily?: string; fontScale?: number; fontWeight?: number; fitBubble?: boolean; maxFontSize?: number },
 ) => {
   if (!imageSize.width || !imageSize.height || !displaySize.width || !displaySize.height) {
     return null
@@ -146,30 +169,40 @@ export const computeOverlayStyle = (
   if (options?.fitBubble && (overlay.bubbleBox || overlay.transparentBackground)) {
     const source = overlay.textBox ?? overlay
     const bubble = overlay.bubbleBox
-    const fontCap = bubble
+    const fontCap = Math.min(options?.maxFontSize ?? Infinity, bubble
       ? sourceFontSize > 0
         ? Math.min(displaySize.width * 0.08 * fontScale, Math.max(preferredFontSize * 1.5, minimumFontSize * 1.3))
         : Math.min(22 * fontScale, Math.max(preferredFontSize, minimumFontSize * 1.3))
-      : preferredFontSize
+      : preferredFontSize)
     const anchor = {
       left: source.x * scaleX,
       right: (source.x + source.width) * scaleX,
       top: source.y * scaleY,
       bottom: (source.y + source.height) * scaleY,
       center: Boolean(bubble?.shape?.open),
+      reach: 0.35,
     }
-    const fit = (shape: BubbleShape) =>
-      layoutInShape(shape, overlay.translatedText, scaleX, scaleY, fontFamily, fontWeight, fontCap, anchor)
+    // Đợt 10E: cỡ sàn như 8E (~9 px × hệ số); nhỏ hơn thì không đọc được, giữ chữ gốc thay vì vẽ chữ li ti.
+    const fontFloor = Math.min(fontCap, Math.max(9 * fontScale, minimumFontSize * 0.9))
+    const fit = (shape: BubbleShape, reach = anchor.reach) =>
+      layoutInShape(shape, overlay.translatedText, scaleX, scaleY, fontFamily, fontWeight, fontCap, fontFloor, { ...anchor, reach })
+    const rectShape = (safeBox: { x: number; y: number; width: number; height: number }): BubbleShape => {
+      const gap = Math.min(safeBox.width, safeBox.height) * 0.07
+      return {
+        top: Math.max(0, safeBox.y + gap),
+        rowHeight: Math.max(0, Math.min(imageSize.height, safeBox.y + safeBox.height - gap) - Math.max(0, safeBox.y + gap)),
+        left: [Math.max(0, safeBox.x + gap)],
+        right: [Math.min(imageSize.width, safeBox.x + safeBox.width - gap)],
+      }
+    }
+    // Hình bong bóng hoặc hình chữ nhật lớn nhất trong bong bóng (đều nằm trong vùng đã đo): chọn cách cho
+    // chữ to hơn, như 8E. Không có bong bóng thì chỉ xếp trong khung chữ gốc.
     const shaped = bubble?.shape ? fit(bubble.shape) : null
-    // Chỉ đổi sang khung chữ nhật đã xác nhận nằm trong bong bóng, hoặc khung OCR gốc.
-    const safeBox = bubble ?? source
-    const gap = Math.min(safeBox.width, safeBox.height) * 0.07
-    const bounded = shaped ?? fit({
-      top: Math.max(0, safeBox.y + gap),
-      rowHeight: Math.max(0, Math.min(imageSize.height, safeBox.y + safeBox.height - gap) - Math.max(0, safeBox.y + gap)),
-      left: [Math.max(0, safeBox.x + gap)],
-      right: [Math.min(imageSize.width, safeBox.x + safeBox.width - gap)],
-    })
+    // Hình chữ nhật đã nằm trọn trong vùng đo được nên khó lấn sang bong bóng khác: cho khối chữ nới quá
+    // khung chữ gốc tới 80 % chiều cao mỗi phía (hình bong bóng tô loang chỉ 35 %).
+    const boxed = bubble ? fit(rectShape(bubble), 0.8) : null
+    const best = shaped && boxed ? (boxed.fontSize > shaped.fontSize ? boxed : shaped) : shaped ?? boxed
+    const bounded = best ?? fit(rectShape(source))
     if (!bounded) return null
     const style = {
       left: bounded.left,
@@ -193,7 +226,7 @@ export const computeOverlayStyle = (
     return style
   }
 
-  let fontSize = preferredFontSize
+  let fontSize = Math.min(preferredFontSize, Math.max(minimumFontSize, options?.maxFontSize ?? Infinity))
   let measured = measureText(fontSize)
   while (fontSize > minimumFontSize && measured.height > availableHeight) {
     fontSize = Math.max(minimumFontSize, fontSize - 1)
@@ -249,7 +282,8 @@ const layoutInShape = (
   fontFamily: string,
   fontWeight: number,
   maxFont: number,
-  anchor: { left: number; right: number; top: number; bottom: number; center: boolean },
+  minFont: number,
+  anchor: { left: number; right: number; top: number; bottom: number; center: boolean; reach: number },
 ) => {
   const context = getMeasuringContext()
   const words = text.split(/\s+/).filter(Boolean)
@@ -275,11 +309,11 @@ const layoutInShape = (
   }
   const margin = (shapeBottom - rowTop) * (1 - BUBBLE_FILL) / 2
   const anchorY = anchor.center ? (anchor.top + anchor.bottom) / 2 : shapeCenterY
-  const reach = (anchor.bottom - anchor.top) * 0.35
+  const reach = (anchor.bottom - anchor.top) * anchor.reach
   const usableTop = Math.max(rowTop + margin, anchor.top - reach)
   const usableBottom = Math.min(shapeBottom - margin, anchor.bottom + reach)
   context.textAlign = 'center'
-  for (let fontSize = Math.max(1, maxFont); fontSize >= 1; fontSize -= 0.5) {
+  for (let fontSize = Math.max(1, maxFont); fontSize >= Math.max(1, minFont) - 0.001; fontSize -= 0.5) {
     context.font = `${fontWeight} ${fontSize}px ${fontFamily}`
     const lineHeight = fontSize * 1.15
     const halo = Math.max(2, fontSize * 0.09)

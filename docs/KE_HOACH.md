@@ -131,6 +131,48 @@ Xem [kế hoạch và tiêu chí đo](KE_HOACH_DOT_10.md).
 - **10B** [x] Xóa theo mặt nạ nét chữ và bỏ tô cả ô. Đo local trên ảnh 4 và 9: giữ mép tóc và viền kiểm tra, không còn vệt chữ tối ở mép trái trong mẫu đo.
 - **10C** [x] Đo và xếp từng dòng trong vùng an toàn của bong bóng. Chặn tràn ở bong bóng răng cưa, hỗ trợ quầng trắng mờ và thu chữ trong khung OCR khi chưa đủ căn cứ đo được mép. Đã kiểm tra local trên ảnh 2, 5 và 6.
 - **10D** [x] Gộp các dòng có cùng vùng trong bong bóng. Đã kiểm tra ảnh 3 và dùng vai người nói và người nghe theo từng bong bóng, đồng thời chỉnh khoảng trắng trong dấu ngoặc kép. Cache dùng `pc:v6` và `tp:v3`.
+- **10E** [x] Sửa lùi sau khi đo 10 trên bản thử: bubbleFit tìm lại được bong bóng chữ đậm (4-koma 9/11 ô, trước 3/11), cỡ chữ có sàn ~9 px và chọn hình bong bóng hoặc khung chữ nhật cho chữ to hơn (4-koma trung vị 16,3 → 19,6 px), xóa chữ trong bong bóng theo màu bong bóng, bỏ ghi chú TL/N và dòng tên truyện (kể cả tên nhóm dịch tự dịch lại). Không đổi khóa cache.
+- **10F** [x] Khung kể chuyện bậc thang (hai khung chữ nhật chồng nhau, mỗi khung một khối chữ lệch cột): vẫn dịch nguyên câu, rồi cắt bản dịch theo tỉ lệ chữ gốc và đặt mỗi phần vào đúng khối của nó. Trang 4 KDT hết tràn chữ, cỡ chữ 21,5 → 24–26 px. Cache trang lên `pc:v7` (bản dịch `tp:v3` giữ nguyên nên không tốn thêm lượt dịch).
+
+### Đợt 11 – Trang chủ và xếp hạng
+- **11A** [x] Mô tả truyện nổi bật bằng tiếng Việt: `action=hero-extra` tự lấy mô tả từ MangaDex, bỏ link/markdown, cắt ~300 ký tự, dịch Google, giữ Redis 30 ngày (`md:vi:v1:<id>:<sha1>`), CDN 1 giờ. Trình duyệt nhớ 24 giờ.
+- **11B** [x] Khung nổi bật: thêm cột phải (điểm, theo dõi, tình trạng, nút Đọc ngay / Theo dõi) từ màn hình ≥ 1024 px; bỏ hàng 10 thẻ trùng vốn bị CSS ẩn (trang chủ từ 40 xuống 30 thẻ).
+- **11C** [x] "Đang thịnh hành" theo mức tăng theo dõi: ảnh chụp số theo dõi mỗi ngày (`fl:v1:<ngày>`), điểm = theo dõi tăng mỗi ngày ÷ √(tuổi truyện theo ngày + 2), kết quả giữ 1 giờ (`tr:v1:list`). Cần Redis và ảnh chụp cũ ≥ 20 giờ; trước đó dùng cách xếp cũ.
+- **11D** [x] Không cần sửa: MangaDex đã xếp "đánh giá" theo điểm Bayes và web hiển thị điểm Bayes (đã đối chiếu 15 truyện đầu bảng).
+- **11E** [x] Trang Giới thiệu: "Redora" → "Readora" (6 chỗ).
+
+### Đợt 12 – Việc nhỏ sau Đợt 11
+- **12A** [x] Trang chi tiết truyện: mô tả tiếng Việt (`action=vi-description`, ~1500 ký tự, giữ đoạn, Redis 30 ngày, CDN 1 ngày), nút Tiếng Việt / Bản gốc.
+- **12B** [x] Câu tách khung (10F) dùng chung cỡ chữ: `splitGroup` trên overlay và trong cache trang; `computeOverlayStyles` lấy cỡ nhỏ nhất của nhóm. Cache trang lên `pc:v8`.
+- **12C** [x] Trang bìa chương ("CHAPTER N" + dòng tác giả/họa sĩ): chữ Latin trên tranh giữ nguyên, lời thoại trong bong bóng vẫn dịch.
+- **12D** [x] Tìm bằng tiếng Việt có dấu: dịch từ khóa sang tiếng Anh (Redis 90 ngày), bỏ từ nối, tìm theo bản dịch; kết quả khớp từ gốc chỉ giữ khi tên chứa đủ từ khóa.
+- Kế tiếp: chờ Thành gộp và triển khai readora.click; sau đó gửi sitemap lên Google Search Console.
+
+### Đợt 17 – Điện thoại
+- [x] Trang chủ: ISR 5 phút, máy chủ vẽ sẵn khung nổi bật + lưới truyện (lấy từ chính API trang chủ), React hydrate thay vì vẽ lại; API trang chủ cho CDN trả bản cũ tới 1 ngày; ảnh nền mờ chỉ từ 640 px (bản 256 px); tải trước ảnh bìa nổi bật. LCP điện thoại (iPhone 13, 4G, CPU ×4) 4,4–5,5 s → 1,4–2,8 s.
+- [x] Thể loại tiếng Việt ở khung nổi bật; nút thanh đọc cao 40 px trên điện thoại; cỡ chữ dịch mặc định "Lớn" dưới 640 px.
+- Kế tiếp: ghi công nhóm dịch ở danh sách chương và trang đọc; kiểm thử tự động cho các hàm thuần; danh sách bỏ qua cho `eslint .`.
+
+### Đợt 16 – Chống phá
+- [x] Chữ ký bản dịch: `/api/translate-text` ký từng câu theo trang (HMAC, khóa `READORA_SIGNING_SECRET` hoặc token Redis); `/api/page-cache` chỉ lưu khi mọi ô dịch là một phần của câu có chữ ký, không chứa link; trang rỗng cần 2 IP khác nhau cùng báo.
+- [x] Giới hạn lượt theo IP (Redis, không có thì bộ nhớ): dịch 60/phút, lưu cache 60/phút, lấy chương 30/phút, fetch-text 10/phút, Gemini 100 trang/IP/ngày.
+- [x] `/api/ocr-log` không ghi gì trên web thật.
+- Còn lại: kẻ phá vẫn có thể nhờ máy chủ dịch một câu tự chọn cho một trang rồi lưu (bị giới hạn lượt, không chèn được link). Muốn chặn hẳn cần nút báo cáo + công cụ xóa trang cache.
+- Kế tiếp: Đợt 17 tăng tốc điện thoại (LCP trang chủ 5,5 s, thể loại tiếng Anh ở khung nổi bật, nút nhỏ, cỡ chữ mặc định), ghi công nhóm dịch, kiểm thử tự động.
+
+### Đợt 15 – SEO
+- [x] Tên miền chính `lib/site.ts` (`NEXT_PUBLIC_SITE_URL`, mặc định https://www.readora.click); robots.txt và sitemap.xml trước đây còn trỏ về readora.ddns.net.
+- [x] Tiêu đề/mô tả tiếng Việt, mẫu "… | Readora", Open Graph mặc định, canonical cho trang chủ (gồm cả trang đọc ?reader=1), thể loại, danh mục, tìm kiếm.
+- [x] Trang truyện /manga/[id]: phần server mới lấy tên, mô tả tiếng Việt, ảnh bìa từ MangaDex (lưu 1 ngày) cho `<title>`, `<meta>`, Open Graph và JSON-LD `ComicSeries`; truyện 18+ gắn noindex.
+- [x] sitemap.xml: 60 trang tĩnh/danh mục/thể loại + 300 truyện theo dõi nhiều nhất (bỏ 18+), làm mới mỗi ngày.
+- [x] robots.txt chặn /api/ (trừ ảnh bìa), trang đọc `/*reader=1` (bot chạy JS sẽ tốn lượt OCR + dịch) và /tu-truyen.
+
+### Đợt 14 – Bảng tên riêng theo truyện
+- [x] Tùy chọn đọc → "Tên riêng của truyện này": cặp "chữ trong bản dịch → đổi thành", lưu trên máy người đọc (localStorage `readora-names-v1`, theo mã truyện), áp khi hiển thị ở chế độ cuộn. Gợi ý tên gặp trong chương (từ viết hoa có trong cả câu gốc và bản dịch). Không ghi lên máy chủ, không đổi cache trang.
+- Để sau: bảng tên chung cho mọi người (cần kiểm duyệt, chống phá) và gửi tên cho Gemini làm gợi ý.
+
+### Đợt 13 – Dịch trước chương kế tiếp
+- [x] Chế độ cuộn, truyện MangaDex: khi cả chương đã dịch và người đọc tới 5 trang cuối, lấy sẵn danh sách trang chương sau và dịch trước 3 trang đầu (từng trang, chỉ khi hàng đợi rảnh). Bộ nhớ trang trên trình duyệt (300 trang) giữ kết quả, bấm "Chương sau" dùng lại danh sách trang lấy sẵn (< 10 phút). Đo local: trang 1 chương sau có bản dịch sau 0,6 s (mở thẳng không dịch trước: 7,8 s).
 
 ### Đợt 6 – Máy xử lý việc nặng (chỉ khi số đo cho thấy cần)
 Oracle Always Free hoặc VPS, hàng đợi cho Chrome ẩn / OCR / model; Vercel vẫn lo phần web.

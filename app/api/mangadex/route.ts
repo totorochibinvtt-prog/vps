@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { GENRES, genreBySlug } from '@/lib/genres'
 import { GENERIC_TAG_FACTOR, GENERIC_TAG_IDS, decodeSeeds, scoreCandidate, tagSimilarity } from '@/lib/recommend'
+import { cleanDescription, translateDescriptions, translateSearchQuery } from '@/lib/viDescriptions'
+import { pickBaseline, readSnapshots, saveSnapshotOnce, trendingScore } from '@/lib/trending'
+import { getMany, isSharedStoreEnabled, setMany } from '@/lib/sharedStore'
 
 const API = 'https://api.mangadex.org'
 const headers = { Accept: 'application/json', 'User-Agent': 'Readora/1.0' }
@@ -76,6 +79,8 @@ const normalizeLatestChapter = (chapter: any, includedById: Map<string, any>, co
 }
 
 type NormalizedManga = ReturnType<typeof normalizeManga>
+// Bản ghi truyện thô của MangaDex (chỉ các trường Đợt 11 dùng tới).
+type MangaDexItem = { id: string; attributes?: { createdAt?: string; description?: Record<string, string> } & Record<string, unknown> }
 const homeCard = (item: Pick<NormalizedManga, 'id' | 'title' | 'cover' | 'status' | 'year' | 'tags'> & { follows?: number | null; rating?: number | null }) => ({
   id: item.id,
   title: item.title,
@@ -133,17 +138,19 @@ const rankingFilter = (category: string): Array<[string, string]> => {
 // Lượt theo dõi + điểm đánh giá của nhiều truyện trong một lần gọi (/statistics/manga).
 const fetchStatistics = async (ids: string[]) => {
   const stats = new Map<string, { follows: number | null; rating: number | null }>()
-  if (ids.length === 0) return stats
-  const search = new URLSearchParams()
-  ids.forEach((id) => search.append('manga[]', id))
-  try {
-    const response = await fetchJsonWithRetry(`${API}/statistics/manga?${search}`)
-    for (const [id, value] of Object.entries<{ follows?: number; rating?: { average?: number | null; bayesian?: number | null } }>(response.statistics || {})) {
-      const rating = value?.rating?.bayesian ?? value?.rating?.average
-      stats.set(id, { follows: typeof value?.follows === 'number' ? value.follows : null, rating: typeof rating === 'number' ? Math.round(rating * 100) / 100 : null })
+  // MangaDex xếp "đánh giá" theo điểm Bayes và trả cả điểm Bayes ở đây: dùng điểm đó (Đợt 11D đã đối chiếu).
+  for (let start = 0; start < ids.length; start += 100) {
+    const search = new URLSearchParams()
+    ids.slice(start, start + 100).forEach((id) => search.append('manga[]', id))
+    try {
+      const response = await fetchJsonWithRetry(`${API}/statistics/manga?${search}`)
+      for (const [id, value] of Object.entries<{ follows?: number; rating?: { average?: number | null; bayesian?: number | null } }>(response.statistics || {})) {
+        const rating = value?.rating?.bayesian ?? value?.rating?.average
+        stats.set(id, { follows: typeof value?.follows === 'number' ? value.follows : null, rating: typeof rating === 'number' ? Math.round(rating * 100) / 100 : null })
+      }
+    } catch (error) {
+      console.warn('[MangaDex API] không lấy được thống kê:', error instanceof Error ? error.message : error)
     }
-  } catch (error) {
-    console.warn('[MangaDex API] không lấy được thống kê:', error instanceof Error ? error.message : error)
   }
   return stats
 }
@@ -152,6 +159,39 @@ export async function GET(request: NextRequest) {
   try {
     const params = request.nextUrl.searchParams
     const action = params.get('action') || 'home'
+
+    // Đợt 11A/11B: phần bổ sung cho khung "Truyện mới nổi bật", gọi sau khi trang chủ đã hiện:
+    // mô tả tiếng Việt (Google, nhớ 30 ngày trong Redis) + lượt theo dõi và điểm.
+    if (action === 'hero-extra') {
+      const ids = [...new Set((params.get('ids') || '').split(',').filter((id) => /^[0-9a-f-]{36}$/i.test(id)))].slice(0, 12)
+      if (ids.length === 0) return NextResponse.json({ descriptions: {}, stats: {} })
+      const search = new URLSearchParams({ limit: String(ids.length) })
+      ids.forEach((id) => search.append('ids[]', id))
+      ;['safe', 'suggestive', 'erotica', 'pornographic'].forEach((rating) => search.append('contentRating[]', rating))
+      const [listResponse, stats] = await Promise.all([
+        fetchJsonWithRetry(`${API}/manga?${search}`),
+        fetchStatistics(ids),
+      ])
+      const sources = ((listResponse.data || []) as MangaDexItem[]).map((item) => ({ id: item.id, text: cleanDescription(descriptionOf(item.attributes)) }))
+      const descriptions = await translateDescriptions(sources)
+      const complete = Object.keys(descriptions).length === sources.filter((item: { text: string }) => item.text).length
+      return NextResponse.json({ descriptions, stats: Object.fromEntries(stats) }, {
+        // Thiếu bản dịch (Google lỗi) thì CDN chỉ giữ ngắn để lần sau dịch bù.
+        headers: publicCacheHeaders(complete ? 3600 : 60),
+      })
+    }
+
+    // Đợt 12A: mô tả tiếng Việt cho trang chi tiết (tối đa ~1500 ký tự, giữ đoạn), tải sau khi trang hiện.
+    if (action === 'vi-description') {
+      const id = params.get('id') || ''
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Thiếu manga id' }, { status: 400 })
+      const response = await fetchJsonWithRetry(`${API}/manga/${encodeURIComponent(id)}`)
+      const raw = response.data?.attributes?.description || {}
+      const source = typeof raw.en === 'string' ? raw.en : (Object.values(raw)[0] as string | undefined) || ''
+      const text = cleanDescription(source, 1500, true)
+      const translated = text ? (await translateDescriptions([{ id, text }]))[id] ?? null : null
+      return NextResponse.json({ description: translated }, { headers: publicCacheHeaders(translated || !text ? 86_400 : 60) })
+    }
 
     if (action === 'detail') {
       const id = params.get('id')
@@ -190,7 +230,12 @@ export async function GET(request: NextRequest) {
       )
       // Đợt 6C: lượt theo dõi + điểm (lỗi thì bỏ qua, trang vẫn hiện).
       const stats = (await fetchStatistics([manga.id])).get(manga.id)
-      return NextResponse.json({ manga: { ...manga, follows: stats?.follows ?? null, rating: stats?.rating ?? null }, chapters, chapterCount: chapters.length }, { headers: publicCacheHeaders(300) })
+      // Đợt 10E: tên khác (en, ja-ro) để trình đọc giữ nguyên dòng tên truyện in trên trang.
+      const altTitles = Array.from(new Set([
+        ...Object.values(mangaResponse.data?.attributes?.title || {}),
+        ...(mangaResponse.data?.attributes?.altTitles || []).flatMap((entry: Record<string, string>) => [entry.en, entry['ja-ro']]),
+      ].filter((value): value is string => typeof value === 'string' && value.length > 2))).slice(0, 12)
+      return NextResponse.json({ manga: { ...manga, altTitles, follows: stats?.follows ?? null, rating: stats?.rating ?? null }, chapters, chapterCount: chapters.length }, { headers: publicCacheHeaders(300) })
     }
 
     const query = params.get('q')?.trim() || ''
@@ -207,7 +252,7 @@ export async function GET(request: NextRequest) {
       const response = await fetchJsonWithRetry(`${API}/manga?${search}`)
       return (response.data || []).map((item: any) => normalizeManga(item))
     }
-    const fetchPagedList = async (order: string, page: number, limit = 24, includeAllContentRatings = false, originalLanguages: string[] = [], extra: Array<[string, string]> = []) => {
+    const fetchPagedList = async (order: string, page: number, limit = 24, includeAllContentRatings = false, originalLanguages: string[] = [], extra: Array<[string, string]> = [], title = query) => {
       const search = new URLSearchParams({ limit: String(limit), offset: String(page * limit), 'includes[]': 'cover_art' })
       originalLanguages.forEach((language) => search.append('originalLanguage[]', language))
       extra.forEach(([key, value]) => search.append(key, value))
@@ -217,10 +262,60 @@ export async function GET(request: NextRequest) {
         search.append('contentRating[]', 'suggestive')
       }
       search.set('hasAvailableChapters', 'true')
-      if (query) search.set('title', query)
+      if (title) search.set('title', title)
       const response = await fetchJsonWithRetry(`${API}/manga?${search}`)
       const manga = (response.data || []).map((item: any) => normalizeManga(item))
       return { manga, total: typeof response.total === 'number' && response.total > 0 ? response.total : null, hasNextPage: manga.length === limit }
+    }
+    // Đợt 11C: ứng viên = 100 truyện nhiều theo dõi có chương mới 30 ngày + 50 truyện mới 60 ngày.
+    // Kết quả giữ 1 giờ trong Redis (tr:v1:list) để mỗi giờ chỉ gọi MangaDex vài lần.
+    const risingTitles = async (): Promise<Array<NormalizedManga & { follows: number; gainedPerDay: number }> | null> => {
+      // Không có Redis thì không có ảnh chụp: dùng ngay cách xếp cũ, không gọi MangaDex thừa.
+      if (!isSharedStoreEnabled()) return null
+      const cached = (await getMany(['tr:v1:list']))?.[0]
+      if (cached) {
+        try { return JSON.parse(cached) } catch { /* tính lại */ }
+      }
+      const now = Date.now()
+      const snapshots = await readSnapshots(now)
+      const baseline = pickBaseline(snapshots, now)
+      const today = new Date(now).toISOString().slice(0, 10)
+      const hasToday = snapshots.some((snapshot) => new Date(snapshot.at).toISOString().slice(0, 10) === today)
+      // Ngày đầu: đã chụp hôm nay mà chưa có mốc đủ cũ thì chưa xếp được, khỏi gọi MangaDex.
+      if (!baseline && hasToday) return null
+      const fetchRaw = async (extra: Array<[string, string]>, limit: number) => {
+        const search = new URLSearchParams({ limit: String(limit), offset: '0', 'includes[]': 'cover_art', 'order[followedCount]': 'desc', hasAvailableChapters: 'true' })
+        search.append('contentRating[]', 'safe')
+        search.append('contentRating[]', 'suggestive')
+        extra.forEach(([key, value]) => search.append(key, value))
+        return ((await fetchJsonWithRetry(`${API}/manga?${search}`)).data || []) as MangaDexItem[]
+      }
+      const pools = await Promise.all([
+        fetchRaw(rankingFilter('top-month'), 100),
+        fetchRaw([['createdAtSince', sinceDays(60)]], 50),
+      ])
+      const byId = new Map<string, MangaDexItem>()
+      for (const item of pools.flat()) if (!byId.has(item.id)) byId.set(item.id, item)
+      const stats = await fetchStatistics([...byId.keys()])
+      const follows: Record<string, number> = {}
+      for (const [id, value] of stats) if (typeof value.follows === 'number') follows[id] = value.follows
+      if (Object.keys(follows).length < byId.size * 0.8) return null
+      if (!hasToday) await saveSnapshotOnce(now, follows)
+      if (!baseline) return null
+      const elapsedMs = now - baseline.at
+      const ranked = [...byId.values()]
+        .filter((item) => typeof follows[item.id] === 'number' && typeof baseline.follows[item.id] === 'number')
+        .map((item) => {
+          const score = trendingScore({ followsNow: follows[item.id], followsBefore: baseline.follows[item.id], elapsedMs, createdAt: item.attributes?.createdAt ?? null, now })
+          return { item, score, gainedPerDay: Math.round((follows[item.id] - baseline.follows[item.id]) / (elapsedMs / 86_400_000)) }
+        })
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 40)
+        .map(({ item, gainedPerDay }) => ({ ...normalizeManga(item), follows: follows[item.id], gainedPerDay }))
+      if (ranked.length < 10) return null
+      await setMany([{ key: 'tr:v1:list', value: JSON.stringify(ranked) }], 3600)
+      return ranked
     }
     if (action === 'search') {
       // Đợt 6C: tìm nâng cao. Không có từ khóa nhưng có bộ lọc vẫn trả danh sách.
@@ -248,9 +343,32 @@ export async function GET(request: NextRequest) {
       const pageSize = 24
       // MangaDex chỉ cho offset + limit ≤ 10000.
       const maxPage = Math.floor(10000 / pageSize) - 1
-      const result = await fetchPagedList(order, Math.min(page, maxPage), pageSize, true, origins, extra)
+      // Đợt 12D: từ khóa tiếng Việt có dấu → dịch sang tiếng Anh, tìm theo bản dịch (chính) và từ gốc
+      // (bắt tên tiếng Việt có sẵn trên MangaDex); trang đầu đặt kết quả khớp từ gốc lên trước.
+      const translatedQuery = query ? await translateSearchQuery(query) : null
+      const safePage = Math.min(page, maxPage)
+      // MangaDex cần mọi từ có trong tên: bỏ từ nối của bản dịch máy ("reincarnated into slime" → 0 kết quả,
+      // "reincarnated slime" → "That Time I Got Reincarnated as a Slime").
+      const STOP = new Set(['a', 'an', 'the', 'of', 'to', 'into', 'in', 'on', 'at', 'as', 'for', 'with', 'and', 'is', 'are', 'be', 'becomes', 'become', 'became'])
+      const keywords = translatedQuery?.split(/\s+/u).filter((word) => !STOP.has(word.toLowerCase())).join(' ') || translatedQuery
+      const [result, originalHits] = await Promise.all([
+        fetchPagedList(order, safePage, pageSize, true, origins, extra, keywords || query),
+        translatedQuery && safePage === 0
+          ? fetchPagedList(order, 0, 6, true, origins, extra, query).catch(() => ({ manga: [], total: 0, hasNextPage: false }))
+          : Promise.resolve(null),
+      ])
+      // MangaDex tìm gần đúng nên từ gốc tiếng Việt hay khớp bừa ("thợ rèn" → "Renako"): chỉ giữ truyện
+      // có tên chứa đủ các từ của từ khóa (bỏ dấu khi so).
+      const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/giu, 'd').toLowerCase()
+      const queryWords = fold(query).split(/\s+/u).filter(Boolean)
+      const exact = (originalHits?.manga ?? []).filter((item: { title: string }) => queryWords.every((word) => fold(item.title).includes(word)))
+      if (exact.length) {
+        const seen = new Set(exact.map((item: { id: string }) => item.id))
+        result.manga = [...exact, ...result.manga.filter((item: { id: string }) => !seen.has(item.id))]
+        result.total = (result.total ?? 0) + exact.length
+      }
       const pageCount = result.total ? Math.min(maxPage + 1, Math.max(1, Math.ceil(result.total / pageSize))) : 0
-      return NextResponse.json({ ...result, query, sort, page, pageSize, pageCount }, { headers: publicCacheHeaders(300) })
+      return NextResponse.json({ ...result, query, translatedQuery, sort, page, pageSize, pageCount }, { headers: publicCacheHeaders(300) })
     }
     if (action === 'category') {
       const categoryOrders: Record<string, string> = {
@@ -296,11 +414,16 @@ export async function GET(request: NextRequest) {
       const excludeIds = new Set([...seeds.map((seed) => seed.id), ...(params.get('exclude') || '').split(',').filter((id) => /^[0-9a-f-]{36}$/i.test(id))])
       const limit = Math.min(24, Math.max(6, Number.parseInt(params.get('limit') || '15', 10) || 15))
       const trending = async () => {
+        const rising = await risingTitles().catch((error) => {
+          console.warn('[thịnh hành] lỗi, dùng xếp theo lượt theo dõi:', error instanceof Error ? error.message : error)
+          return null
+        })
+        if (rising) return { basis: 'growth' as const, manga: rising.filter((item) => !excludeIds.has(item.id)).slice(0, limit) }
         const result = await fetchPagedList('followedCount', 0, 40, false, [], rankingFilter('top-month'))
-        return result.manga.filter((item: { id: string }) => !excludeIds.has(item.id)).slice(0, limit)
+        return { basis: 'follows' as const, manga: result.manga.filter((item: { id: string }) => !excludeIds.has(item.id)).slice(0, limit) }
       }
       if (seeds.length === 0) {
-        return NextResponse.json({ mode: 'trending', manga: await trending() }, { headers: publicCacheHeaders(600) })
+        return NextResponse.json({ mode: 'trending', ...(await trending()) }, { headers: publicCacheHeaders(600) })
       }
 
       const seedSearch = new URLSearchParams({ limit: String(seeds.length) })
@@ -323,7 +446,7 @@ export async function GET(request: NextRequest) {
       }
       const topTags = [...taste.entries()].sort((a, b) => b[1] - a[1]).map(([tagId]) => tagId)
       if (topTags.length === 0) {
-        return NextResponse.json({ mode: 'trending', manga: await trending() }, { headers: publicCacheHeaders(600) })
+        return NextResponse.json({ mode: 'trending', ...(await trending()) }, { headers: publicCacheHeaders(600) })
       }
       const favouriteLanguage = [...languageWeight.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
       const tasteTotal = topTags.slice(0, 6).reduce((sum, tagId) => sum + (taste.get(tagId) ?? 0), 0)
@@ -531,8 +654,10 @@ export async function GET(request: NextRequest) {
         fetchLatestUpdates(),
       ])
       const complete = popularNew !== null && updates.coversAvailable
+      // Đợt 17: cho CDN trả bản cũ tới 1 ngày trong lúc làm mới ngầm; trước đây quá 35 phút không ai vào
+      // thì người kế tiếp phải chờ MangaDex ~4 s.
       return NextResponse.json({ popularNew, latest: updates.latest, complete }, {
-        headers: complete ? publicCacheHeaders(300) : { 'Cache-Control': 'no-store' },
+        headers: complete ? { 'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400' } : { 'Cache-Control': 'no-store' },
       })
     }
     // Đợt 6B: cột Top trên trang chủ (10 truyện mỗi bảng, kèm lượt theo dõi).

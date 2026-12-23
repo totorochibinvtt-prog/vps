@@ -648,3 +648,92 @@ Lương góp ý (ảnh truyện 4 khung trên Vercel sau 8D): chữ dịch nhỏ
 - Bỏ câu tiếng Việt đặt sẵn cho ảnh 3. Máy chủ xác định vai đã đối chiếu theo mã ảnh và tọa độ bong bóng. Gemini nhận vai theo thứ tự từng ô để xử lý khi người nói thay đổi. Với Google, gửi mệnh đề nguyên văn để dịch, giữ tên người được gọi và chỉnh đại từ ngôi hai khi đã xác định vai. Ô chưa rõ vai giữ cách dịch của nhà cung cấp.
 - Gom kết quả theo thứ tự ô, để câu OCR trùng nhau ở hai vị trí vẫn có thể mang hai cách xưng hô. Tách cache theo vai đã xác định và nâng phiên bản `tp:v3`, `pc:v6`.
 - Chrome cục bộ với Lens và Google Dịch thật đã kiểm tra các trang 2, 14, 23 và 24 của chương 1 KDT Scans. Ảnh 3 dịch thành “Might! Cậu cần được chữa lành ngay lập tức...!” và dùng dấu ngoặc kép cho “nghề nghiệp”. Kiểm tra giả lập thêm các vị trí trùng câu, vai khác, đổi truyện, Gemini lỗi và phục hồi.
+
+## 23/12/2026 – Đợt 10E · Sửa lùi chất lượng sau Đợt 10
+
+- Đo Đợt 10 trên bản thử: 4-koma trung vị cỡ chữ 16,3 px (8E: 24), webtoon 45 px, còn sót chữ gốc, ghi chú "TL/N" hiện 4,5 px, dòng tên truyện vẫn bị dịch.
+- Nguyên nhân chính: `findBubbleInterior` cắt khe hẹp cả bên trong khung chữ nên chữ đậm dày đặc chặn đường loang, trả `null` (lỗi `center`). Sửa: trong khung chữ chỉ cần điểm đủ điều kiện, tâm khung rơi vào nét chữ thì lấy điểm nền gần nhất trong lõi. 4-koma nhận được 9/11 bong bóng.
+- Xếp chữ: sàn cỡ chữ `max(9 px, 0,9 × cỡ tối thiểu)`, thử cả hình bong bóng và khung chữ nhật an toàn rồi lấy bản cho chữ to hơn; khung chữ nhật được nới tới 80 % chiều cao khung OCR mỗi phía (hình tô loang giữ 35 %).
+- Xóa chữ: có bong bóng nền sáng thì ép nền phẳng theo màu bong bóng, nới dải dò nét (0,9 × chiều cao dòng hai bên) và tô sạch phần lõi bong bóng giao vùng các dòng (`method: 'bubble'`).
+- Lọc: thêm mẫu TL/N, T/N, "Translator's note". Tên truyện: API chi tiết trả `altTitles`, trình đọc nhớ theo mã truyện, bộ lọc chờ tối đa 2,5 s; khớp theo từ hoặc theo từ mang nghĩa (≥ 5 từ, ≥ 60 %) để bắt tên nhóm dịch tự dịch lại.
+- Đo local (Lens + Google thật, không Redis/Gemini): KDT trang 0–9 có 29 ô, 0 đè, 0 tràn; trang ghi công, trang tái bản, "MAGNA FLAME HEXA BLAST", TL/N và dòng tên truyện đều bỏ qua. 4-koma 10 ô, trung vị 19,6 px. Webtoon trang 0–3 có 27 ô, trung vị 45 px, không sót chữ. Còn sót 3 chữ cái dính viền ở 4-koma ("U", "TH", "C") và vài ô ngắn nhỏ (12–13 px).
+- Sao lưu trước khi sửa: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-10e-2026-12-22T22-06-16\`.
+
+## 23/12/2026 – Đợt 10F · Khung kể chuyện bậc thang
+
+- Lỗi: trang 4 KDT có hai khung chữ nhật chồng nhau (trên lệch phải, dưới lệch trái). Bước gộp 10D thấy hai khối chữ cùng một vùng trắng khép kín nên gộp thành một ô căn giữa; 3 dòng cuối tràn ra phần tranh.
+- Sửa: `groupLensSegmentsStrict` ghi lại chỗ nối nhờ vùng trắng (`blockStarts`). Khi dựng overlay, `splitSteppedBlocks` tách lại nếu hai khối liền nhau đều có ≥ 2 dòng và tâm lệch nhau > 15 % bề rộng khối rộng hơn. Bản dịch cả câu được `splitTranslationByRatio` cắt ở ranh giới từ theo tỉ lệ số chữ gốc (ưu tiên sau dấu câu); mỗi phần là một overlay với khung chữ, mặt nạ xóa và vùng bong bóng riêng, các phần còn lại làm vật cản.
+- Đo local (Lens + Google thật): KDT trang 0–32 không đè, không tràn; tách đúng 2 chỗ (trang 4 khung bậc thang, trang 27 bong bóng có chữ gốc xếp hai khối lệch). Trang 22 (ảnh 3 của 10D, "Might! Cậu cần được chữa lành…") vẫn một ô. 4-koma 10 ô, webtoon 4/10/5/8 ô như 10E.
+- Còn lại: hai phần của một câu có thể khác cỡ chữ (trang 27: 18 và 23 px); ô "Đó là tôi…" trang 1 còn vệt xám rất mờ và chữ hơi nhỏ so với chữ gốc; trang bìa (trang 2) vẫn dịch đoạn giới thiệu đè lên tranh.
+- Bản thử Vercel lần đầu vẫn trả ô gộp vì trang đã nằm trong `pc:v6`; nâng `PAGE_CACHE_VERSION` lên `v7`. Bộ nhớ dịch cả trang `tp:v3` không đổi (cùng chữ gửi đi) nên lượt quét lại không gọi thêm dịch.
+- Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-10f-2026-12-23T09-06-53\`.
+
+## 23/12/2026 – Đợt 11 · Trang chủ và xếp hạng
+
+- 11A: `/api/mangadex?action=hero-extra&ids=…` (tối đa 12 truyện) lấy mô tả gốc từ MangaDex ở máy chủ (không nhận chữ từ trình duyệt để route không thành máy dịch công khai), làm sạch bằng `cleanDescription` (`lib/viDescriptions.ts`), dịch `googleTranslate` 3 yêu cầu song song, lưu Redis 30 ngày. Đo local (không Redis): 10/10 mô tả đã dịch, 5,4 s lần đầu; tải sau khi trang đã hiện nên không làm chậm trang chủ. home-primary vẫn 17,4 KB.
+- 11B: cột phải khung nổi bật (≥ 1024 px) hiện điểm MangaDex, lượt theo dõi, tình trạng + nút Đọc ngay / Theo dõi; điện thoại giữ bố cục cũ. Bỏ hàng thẻ "Truyện mới nổi bật" bị CSS ẩn: số thẻ trên trang chủ 40 → 30, không lỗi console.
+- 11C: `lib/trending.ts`. Ứng viên = 100 truyện nhiều theo dõi có chương mới 30 ngày + 50 truyện tạo trong 60 ngày; thống kê gọi theo nhóm 100. Không có Redis thì trả ngay cách xếp cũ (local: recommend 5,5 s → 0,7 s). Ngày đầu chỉ chụp ảnh, từ ảnh chụp thứ hai (≥ 20 giờ) mới xếp theo mức tăng; API trả `basis: 'growth' | 'follows'` để trang chủ ghi đúng lời giải thích.
+- 11D: đối chiếu `order[rating]` của MangaDex với `rating.bayesian` trong /statistics: thứ tự trùng điểm Bayes, nên giữ nguyên.
+- 11E: sửa "Redora" ở trang Giới thiệu.
+- Lint: route.ts giữ 35 lỗi cũ (thêm kiểu `MangaDexItem` thay cho `any` ở phần mới). Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-11-2026-12-23T09-54-05\`.
+
+## 23/12/2026 – Đợt 12 · Việc nhỏ (mô tả, cỡ chữ, trang bìa, tìm tiếng Việt)
+
+- 12C: `isChapterCoverPage` (sfxFilter) bật `coverPage` khi trang có dòng "CHAPTER N" (hoặc 第N話, 제N화) và dòng ghi công tác giả/họa sĩ. KDT trang 2: từ 4 ô xuống 2 ô (chỉ còn 2 bong bóng thoại); đoạn giới thiệu và "NEW SERIALIZATION!!" bỏ qua với lý do `trang-bia`.
+- 12B: lần đo đầu không có tác dụng vì `createOverlayId` là UUID ngẫu nhiên và được gọi trong vòng lặp, mỗi phần nhận một mã khác. Sửa: tạo mã một lần trước vòng lặp. Sau sửa: trang 4 hai phần 23,9 / 23,9 px (trước 23,9 / 26,3), trang 27 18,3 / 18,3 px (trước 18,3 / 22,9). `splitGroup` được lưu trong cache trang, nên nâng `pc:v8` (bản dịch `tp:v3` không đổi).
+- 12A: KDT có mô tả tiếng Việt và nút chuyển bản gốc; local không Redis mất ~2–5 s lần đầu, tải sau khi trang đã hiện.
+- 12D: "chuyển sinh thành slime" → "reincarnated into slime" → tìm "reincarnated slime": 14 kết quả, 3 đầu là "That Time I Got Reincarnated as a Slime". "thợ rèn" → "blacksmith": 21 kết quả. "One Piece" không dịch: 29 kết quả như cũ. Lần đầu thử giữ kết quả tìm bằng từ gốc ở đầu danh sách thì ra truyện không liên quan ("Renako"), nên chỉ giữ khi tên chứa đủ từ khóa (bỏ dấu khi so).
+- Đối chứng: 4-koma 10 ô, webtoon 4/10/5/8 ô như trước; 0 đè, 0 tràn. tsc 0 lỗi; lint không thêm lỗi (route.ts giữ 35).
+- Lưu ý: dùng curl trong Git Bash gửi chữ có dấu bị hỏng mã ("chuy?n"); kiểm tra API tìm kiếm bằng Node fetch.
+- Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-12-2026-12-23T10-18-08\`.
+
+## 23/12/2026 – Đợt 13 · Dịch trước chương kế tiếp
+
+- `components/pageCache.ts`: bộ nhớ trang trong trình duyệt (Map, tối đa 300 trang, khóa = phiên bản cache + mã trang + ngôn ngữ + truyện + phiên bản bảng thoại). `saveCachedPage` ghi vào đây trước khi gửi máy chủ; `loadCachedPage` đọc ở đây trước khi hỏi /api/page-cache. Có tác dụng cả khi máy chủ không có Redis.
+- `components/ReaderPage.tsx`: tách `mangaDexTarget(direction)` từ `navigateWebtoonChapter`. Effect dịch trước chạy khi: chế độ cuộn, truyện MangaDex, mọi trang của chương đã thử dịch, người đọc ở 5 trang cuối, hàng đợi rảnh. Lấy danh sách trang chương sau (/api/fetch-manga) rồi gọi `scanWithGGLens` cho 3 trang đầu với mã ảnh `prefetch_…`. `handleFetchFromUrl` dùng lại danh sách đã lấy nếu cùng chương và còn dưới 10 phút (link MangaDex@Home có hạn).
+- Đo local (không Redis, kịch bản `nextch.cjs`, truyện 4 khung): chương đầu có bản dịch sau 6,1 s; bấm "Chương sau" → trang 1 có bản dịch sau 0,6 s và không gọi lại /api/fetch-manga. Mở thẳng chương đó trong trình duyệt mới: 7,8 s (con số này có cả thời gian tải trang). KDT trang 1–4 không đổi (8/2/0/4 ô), không dịch trước khi còn xa cuối chương.
+- Chi phí: chỉ dịch trước 3 trang khi người đọc đã tới cuối chương; dùng Google/Gemini như trang thường (tính vào hạn mức `AI_DAILY_LIMIT` nếu bật Gemini).
+- tsc 0 lỗi; lint ReaderPage giữ 13 lỗi cũ. Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-13-2026-12-23T10-48-28\`.
+
+## 23/12/2026 – Đợt 14 · Bảng tên riêng theo truyện
+
+- `lib/nameGlossary.ts`: lưu `{ from, to }` theo mã truyện trong localStorage `readora-names-v1` (tối đa 200 dòng/truyện, 60 ký tự/ô), đọc qua `useSeriesNames` (`useSyncExternalStore`, đồng bộ giữa các tab). `applyNames` đổi theo từ trọn vẹn, không phân biệt hoa thường; tên gốc viết hoa thì chỉ đổi chỗ cũng viết hoa ("Tim" không đổi "tim"); tên dài đổi trước. `suggestNames` lấy từ viết hoa chữ đầu (≥ 3 chữ cái Latin, bỏ chữ IN HOA cả từ) có trong cả câu gốc và bản dịch.
+- `ReaderPage`: `namedOverlaysByImage` áp bảng tên lên bản dịch trước khi đưa cho `LongStripReader`, nên bố cục chữ tính lại theo tên mới. Chỉ chế độ cuộn (chế độ trang dùng để sửa bản dịch, giữ nguyên).
+- `ReaderSettingsPanel`: mục "Tên riêng của truyện này" (danh sách, nút xóa, ô thêm, gợi ý "Gặp trong chương").
+- Kiểm tra local (KDT chương 1, `names14.cjs`): đặt "Lunalith → Lunalis" → trang 4 hiện "Nữ thần Lunalis đã đưa ra một lời tiên tri..."; gợi ý ban đầu có "CALMNES", "NODATA" (chữ IN HOA lỗi OCR) nên bỏ từ IN HOA cả từ, còn lại tên thật (Farina, Sheska, Might, Mabel…); bấm xóa → "Lunalith" quay lại ngay.
+- tsc 0 lỗi; lint ReaderPage giữ 13 lỗi cũ, ReaderSettingsPanel và nameGlossary 0. Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-14-2026-12-23T11-12-43\`.
+
+## 23/12/2026 – Đợt 15 · SEO
+
+- Rà soát: robots.txt và sitemap.xml còn trỏ `readora.ddns.net`; sitemap chỉ có trang chủ; tiêu đề chung là tiếng Anh; trang truyện là client component nên HTML chỉ có "Đang tải...", không có tiêu đề hay mô tả riêng.
+- Sửa: `lib/site.ts`, `lib/categories.ts` (tách danh mục khỏi client component), `lib/mangaSeo.ts` (MangaDex `/manga/{id}`, `next.revalidate` 1 ngày, mô tả tiếng Việt qua `translateDescriptions` chờ tối đa 1,5 s, có `description.vi` thì dùng luôn). `app/manga/[id]/page.tsx` thành phần server (metadata + JSON-LD trong Suspense), giao diện cũ chuyển sang `MangaDetailClient.tsx` nhận `id`. Layout metadata cho /search, /tu-truyen (noindex), /support; metadata cho /about, /sources, /privacy.
+- Đo local (`seo15.cjs`): 9 trang đều có tiêu đề tiếng Việt và canonical về readora.click; sitemap 360 URL (300 truyện); robots.txt đúng. Trang truyện: lần đầu chờ MangaDex xong mới gửi HTML (~1–1,9 s); đưa JSON-LD vào Suspense thì byte đầu còn 66–158 ms, phần thẻ đến sau. Tên dài (KDT, 140 ký tự) cắt còn ≤ 60 ký tự cho `<title>`.
+- Next 16 "stream" metadata: trình duyệt và Googlebot nhận `<title>` ở cuối HTML (Google chạy JS nên đọc được); Facebook, Twitter, Bing nhận trong `<head>` (đã kiểm tra bằng User-Agent của từng bot).
+- Bản thử dich-truyen-nu.vercel.app cũng có canonical trỏ về readora.click, nên Google không coi là nội dung trùng.
+- tsc 0 lỗi; lint các file mới 0 lỗi, MangaDexCategoryPage giữ 2 lỗi cũ. Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-15b-…\` (thư mục `readora-15-…` đầu tiên bị lỗi tên, có GHI_CHU.txt).
+
+## 23/12/2026 – Đợt 16 · Chống phá
+
+- Rà soát nhiều vai (cùng ngày): `/api/page-cache` nhận bản dịch tùy ý từ bất kỳ ai, SET NX 90 ngày nên bản giả không ghi đè được; `translate-text`, `fetch-manga`, `fetch-text` không giới hạn lượt; `ocr-log` ghi mọi thứ vào log. `fetch-manga` chỉ mở 6 tên miền, `image-proxy` có danh sách cho phép (ổn).
+- `lib/abuseGuard.ts`: `signTranslation`/`verifySignedTexts` (HMAC-SHA256 trên mã trang + ngôn ngữ + câu; so sánh sau khi bỏ khoảng trắng và dấu ngoặc vì trình duyệt tách câu 10F và đổi ngoặc kép), `containsLink`, `rateLimit` (Redis INCR theo cửa sổ cố định, khóa `rl:v1:<nhóm>:<sha1 IP>:<cửa sổ>`; không có Redis thì đếm trong bộ nhớ), `tooManyRequests` (429 + Retry-After).
+- Trình duyệt giữ `{ t, s }` từ phản hồi dịch (`prefetchPageTranslations` → `signed`) và gửi kèm khi lưu (`saveCachedPage(..., signed)`).
+- Thử tấn công trên bản thử (`attack16.cjs`, trang giả mã băm toàn số 0): ghi chữ không ký → 422 missing-signatures; chữ ký giả → 422 bad-signature; câu thật + "evil.com" → 422 link; sửa một chữ → 422 unsigned-text; câu thật tách 2 khung + đổi ngoặc → lưu được; trang rỗng 1 IP → need-second-vote; 65 yêu cầu dịch liên tiếp → 59 qua (400 vì body sai) + 6 bị 429; ocr-log → 204. Lần thử để lại 1 khóa cache cho trang giả (không ai đọc, hết hạn sau 90 ngày).
+- Đọc thật trên bản thử (`legit16.cjs`, webtoon chương 0f01d260): 15 trang dịch xong đều `saved: true`, không có 422/429. Ở máy (không Redis): KDT trang 1–4 vẫn 8/2/0/4 ô; giới hạn bộ nhớ bật sau 60 yêu cầu/phút.
+- tsc 0 lỗi; lint các file đổi 0 lỗi mới (useMangaTranslator giữ 3 lỗi cũ). Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-16-2026-12-23T11-52-55\`.
+
+## 23/12/2026 – Đợt 17 · Điện thoại
+
+Đo bằng `lcp.cjs`/`lcp2.cjs` (iPhone 13, 4G giả lập, CPU chậm ×4) trên bản thử.
+
+| Bước | LCP | Ghi chú |
+|---|---|---|
+| Trước Đợt 17 | 4,4–4,7 s (ấm), 5,5 s (lần đo vai điện thoại) | Phần tử LCP = ảnh nền mờ khung nổi bật (196 KB, bản 512 px), bắt đầu tải ở giây 2,7–3,0 vì phải chờ JS; API trang chủ quá 35 phút không ai gọi thì MISS 3,9 s |
+| Tải trước ảnh + ảnh nền 256 px + bộ đệm API 1 ngày | 3,9–4,9 s | Ảnh tải xong ở giây 1,25 (59 KB) nhưng chỉ được vẽ khi React vẽ khung nổi bật |
+| ISR + vẽ sẵn ở máy chủ | 3,4–3,5 s | HTML đã có khung nổi bật (người dùng thấy từ giây 1,0), nhưng `useSearchParams` trên trang tĩnh khiến React bỏ HTML và vẽ lại; Chrome tính LCP theo bản vẽ lại |
+| Chỉ ô nhỏ `ReaderFlag` đọc tham số, trang chủ hydrate | 2,5–2,9 s | Nút DOM của HTML vẽ sẵn còn nguyên sau hydrate, không lỗi |
+| Ẩn ảnh nền mờ dưới 640 px | **1,4–2,8 s** (4 lần: 1,38 / 1,88 / 2,18 / 2,83) | Phần tử LCP = tên truyện nổi bật; dao động do CPU ×4 phải xử lý JS |
+
+- `app/page.tsx`: `revalidate = 300`, `loadHomePrimary()` gọi `/api/mangadex?action=home-primary` của chính web (`VERCEL_PROJECT_PRODUCTION_URL` hoặc `VERCEL_URL`, ở máy là localhost), lỗi/quá 4 s thì vẽ khung chờ như cũ. Script `READER_BOOT_SCRIPT` thêm lớp `readora-reader-boot` cho link trang đọc để ẩn trang chủ vẽ sẵn; trang đọc mở thẳng không nháy trang chủ, chỉ tải thêm 1 ảnh bìa.
+- `app/HomeEntry.tsx`: `ReaderFlag` (Suspense riêng) đọc `useSearchParams` rồi báo lên; trang chủ không còn nằm trong vùng bị vẽ lại. `MangaDexHome` nhận `initialPrimary`, đọc bản nhớ mô tả nổi bật sau khi hydrate, `suppressHydrationWarning` cho chữ "x phút trước".
+- Thanh đọc nổi: 0 nút nhỏ hơn 32 px trên điện thoại (trước 3). Cỡ chữ mặc định "Lớn" dưới 640 px: trung vị chữ dịch 12,0 → 12,2 px, nhỏ nhất 10,0 → 10,7 px (chữ vẫn bị giới hạn bởi bong bóng nên tăng ít). "Đặt lại mặc định" giờ xóa lựa chọn đã lưu.
+- tsc 0 lỗi; lint các file đổi 0 lỗi. Máy chủ dev ở máy phục vụ CSS cũ sau khi sửa globals.css (chưa nạp lại); bản build trên Vercel có quy tắc mới. Sao lưu: `C:\LeDucLuong\_Luu_Tru_Ngoai\readora-17-2026-12-23T12-19-18\`.
